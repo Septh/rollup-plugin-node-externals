@@ -1,7 +1,6 @@
 import { defineConfig } from 'eslint/config'
 import js from '@eslint/js'
 import ts from 'typescript-eslint'
-import globals from 'globals'
 
 export default defineConfig({
     files: [ "source/*.ts" ],
@@ -11,7 +10,6 @@ export default defineConfig({
         ts.configs.recommendedTypeChecked
     ],
     languageOptions: {
-        globals: globals.node,
         parserOptions: {
             projectService: true
         }
