@@ -49,7 +49,7 @@
   },
   "files": [
     "dist",
-    "!*.map"
+    "!**/*.map"
   ],
   "types": "./dist/index.d.ts",
   "exports": "./dist/index.js",
