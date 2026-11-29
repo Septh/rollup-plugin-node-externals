@@ -106,7 +106,7 @@ const monorepoRootFiles: ReadonlyArray<string> = [
     // 'nx.json',              // Nx
 ]
 
-const emptyArray: unknown[] = []
+const emptyArray: ReadonlyArray<unknown> = []
 
 interface Config {
     builtins:   boolean
@@ -121,9 +121,7 @@ interface Config {
  * and optionally npm dependencies, as 'external'.
  */
 function nodeExternals(options: ExternalsOptions = {}): Plugin {
-
-    let config: Config | undefined = undefined
-
+    let config: Config | undefined
     return {
         name: self.name.replace(/^rollup-plugin-/, ''),
         version: self.version,
@@ -141,7 +139,8 @@ function nodeExternals(options: ExternalsOptions = {}): Plugin {
         },
 
         resolveId(specifier, _importer, { isEntry }) {
-            // Ignore entry points, virtual modules, relative imports and already resolved ids.
+
+            // Ignore entry points, virtual modules, relative imports and absolute ids.
             if (isEntry || /^(?:\0|\.{1,2}\/)/.test(specifier) || path.isAbsolute(specifier))
                 return null
 
@@ -160,9 +159,7 @@ function nodeExternals(options: ExternalsOptions = {}): Plugin {
             }
 
             // Handle npm dependencies.
-            return config.isIncluded(specifier) && !config.isExcluded(specifier)
-                ? false     // external
-                : null      // normal handling
+            return (!config.isIncluded(specifier) || config.isExcluded(specifier)) && null
         }
     } as ViteCompatiblePlugin
 
@@ -310,11 +307,11 @@ function nodeExternals(options: ExternalsOptions = {}): Plugin {
                 yield curr
         }
 
-        function fileExists(name: string): Promise<boolean>{
+        function fileExists(name: string): Promise<boolean> {
             return fs.stat(name).then(stat => stat.isFile(), () => false)
         }
 
-        function directoryExists(name: string): Promise<boolean>{
+        function directoryExists(name: string): Promise<boolean> {
             return fs.stat(name).then(stat => stat.isDirectory(), () => false)
         }
 
