@@ -106,15 +106,29 @@ const monorepoRootFiles: ReadonlyArray<string> = [
     // 'nx.json',              // Nx
 ]
 
-const emptyArray: ReadonlyArray<unknown> = []
+class Config {
+    builtins: boolean        = true
+    prefix:   boolean | null = true // true = 'add', false = 'strip', null = 'ignore'
+    deps:     boolean        = true
+    devDeps:  boolean        = false
+    peerDeps: boolean        = true
+    optDeps:  boolean        = true
+    packages: Set<string>    = new Set()
+    include:  RegExp[]       = []
+    exclude:  RegExp[]       = []
 
-interface Config {
-    builtins:   boolean
-    prefix:     boolean | null  // true = 'add', false = 'strip', null = 'ignore'
-    packages:   Set<string>
-    isIncluded: (id: string) => boolean
-    isExcluded: (id: string) => boolean
+    isIncluded(id: string): boolean {
+        const { include } = this
+        return include.length > 0 && include.some(rx => rx.test(id))
+    }
+
+    isExcluded(id: string): boolean {
+        const { exclude } = this
+        return exclude.length > 0 && exclude.some(rx => rx.test(id))
+    }
 }
+
+const emptyArray: ReadonlyArray<unknown> = []
 
 /**
  * A Rollup/Vite plugin that automatically declares NodeJS built-in modules,
@@ -164,27 +178,9 @@ function nodeExternals(options: ExternalsOptions = {}): Plugin {
     } as ViteCompatiblePlugin
 
     async function getConfig(this: PluginContext): Promise<Config> {
-
-        // Set defaults.
-        const config: Config = {
-            builtins: true,
-            prefix:   true,
-            packages: new Set(),
-            isIncluded,
-            isExcluded
-        }
-
-        const include: RegExp[] = []
-        const exclude: RegExp[] = []
-
-        let deps = true,
-            peerDeps = true,
-            optDeps = true,
-            devDeps = false
-
-        // Apply user options.
-        for (const [ key, value ] of Object.entries(options) as Array<[ keyof ExternalsOptions, unknown ]>) {
-            switch (key) {
+        const config = new Config()
+        for (const [ key, value ] of Object.entries(options)) {
+            switch (key as keyof ExternalsOptions) {
                 case 'builtins':
                     config.builtins = Boolean(value)
                     continue
@@ -219,13 +215,13 @@ function nodeExternals(options: ExternalsOptions = {}): Plugin {
                         else if (entry)
                             this.warn(`Ignoring wrong entry type #${index} in '${key}' option: ${JSON.stringify(entry)}.`)
                         return array
-                    }, key === 'include' ? include : exclude)
+                    }, key === 'include' ? config.include : config.exclude)
                     continue
 
-                case 'deps':     deps     = Boolean(value); continue
-                case 'optDeps':  optDeps  = Boolean(value); continue
-                case 'peerDeps': peerDeps = Boolean(value); continue
-                case 'devDeps':  devDeps  = Boolean(value); continue
+                case 'deps':     config.deps     = Boolean(value); continue
+                case 'optDeps':  config.optDeps  = Boolean(value); continue
+                case 'peerDeps': config.peerDeps = Boolean(value); continue
+                case 'devDeps':  config.devDeps  = Boolean(value); continue
 
                 default:
                     this.warn(`Ignoring unknown option ${JSON.stringify(key)}.`)
@@ -265,12 +261,11 @@ function nodeExternals(options: ExternalsOptions = {}): Plugin {
         }
 
         // Gather dependencies names.
-        const externalDependencies: Record<string, string> = {}
+        const externals: Record<string, string> = {}
         for (const pkg of config.packages) {
-            const json = await fs.readFile(pkg).then(
-                buffer => JSON.parse(buffer.toString()) as PackageJson,
-                (err: NodeJS.ErrnoException | SyntaxError) => err
-            )
+            const json = await fs.readFile(pkg)
+                .then(buffer => JSON.parse(buffer.toString()) as PackageJson)
+                .catch((err: NodeJS.ErrnoException | SyntaxError) => err)
             if (json instanceof Error) {
                 const message = json instanceof SyntaxError
                     ? `File ${JSON.stringify(pkg)} does not look like a valid package.json.`
@@ -278,11 +273,11 @@ function nodeExternals(options: ExternalsOptions = {}): Plugin {
                 this.error({ message, cause: json })
             }
 
-            Object.assign(externalDependencies,
-                deps     ? json.dependencies         : undefined,
-                devDeps  ? json.devDependencies      : undefined,
-                peerDeps ? json.peerDependencies     : undefined,
-                optDeps  ? json.optionalDependencies : undefined
+            Object.assign(externals,
+                config.deps     ? json.dependencies         : undefined,
+                config.devDeps  ? json.devDependencies      : undefined,
+                config.peerDeps ? json.peerDependencies     : undefined,
+                config.optDeps  ? json.optionalDependencies : undefined
             )
 
             // Break early if this is an npm/yarn workspace root.
@@ -291,37 +286,28 @@ function nodeExternals(options: ExternalsOptions = {}): Plugin {
         }
 
         // Add all dependencies as a single include RegEx.
-        const names = Object.keys(externalDependencies)
+        const names = Object.keys(externals)
         if (names.length > 0)
-            include.push(new RegExp('^(?:' + names.map(RegExp.escape).join('|') + ')(?:/.+)?$'))
-
+            config.include.push(new RegExp('^(?:' + names.map(RegExp.escape).join('|') + ')(?:/.+)?$'))
         return config
+    }
 
-        // Helpers.
-        function isString(str: unknown): str is string {
-            return typeof str === 'string' && str.length > 0
-        }
+    // Helpers.
+    function isString(str: unknown): str is string {
+        return typeof str === 'string' && str.length > 0
+    }
 
-        function* walkUp(start: string): Generator<string> {
-            for (let curr = start, prev = ''; prev !== curr; prev = curr, curr = path.dirname(curr))
-                yield curr
-        }
+    function* walkUp(start: string): Generator<string> {
+        for (let curr = start, prev = ''; prev !== curr; prev = curr, curr = path.dirname(curr))
+            yield curr
+    }
 
-        function fileExists(name: string): Promise<boolean> {
-            return fs.stat(name).then(stat => stat.isFile(), () => false)
-        }
+    function fileExists(name: string): Promise<boolean> {
+        return fs.stat(name).then(stat => stat.isFile(), () => false)
+    }
 
-        function directoryExists(name: string): Promise<boolean> {
-            return fs.stat(name).then(stat => stat.isDirectory(), () => false)
-        }
-
-        function isIncluded(id: string) {
-            return include.length > 0 && include.some(rx => rx.test(id))
-        }
-
-        function isExcluded(id: string) {
-            return exclude.length > 0 && exclude.some(rx => rx.test(id))
-        }
+    function directoryExists(name: string): Promise<boolean> {
+        return fs.stat(name).then(stat => stat.isDirectory(), () => false)
     }
 }
 
